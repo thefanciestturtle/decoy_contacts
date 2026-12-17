@@ -50,14 +50,14 @@ void main() {
     });
 
     test('granted in Android\'s dialog', () async {
-      plugin(['notDetermined', 'granted'], request: 'granted');
+      plugin(['notDetermined'], request: 'granted');
       expect(await gateway.requestPermission(), PermissionAnswer.granted);
-      expect(calls, [check, request, check]);
+      expect(calls, [check, request]);
     });
 
-    test('a request Android cut short, which the plugin calls granted, '
-        'failed: the user didn\'t refuse', () async {
-      plugin(['notDetermined', 'notDetermined'], request: 'granted');
+    test('a request Android cut short, which the plugin calls not '
+        'determined, failed: the user didn\'t refuse', () async {
+      plugin(['notDetermined'], request: 'notDetermined');
       await expectLater(gateway.requestPermission(), throwsStateError);
     });
 
@@ -113,7 +113,6 @@ void main() {
 
     test('anything else the plugin may say is a plain denial', () {
       for (final after in [
-        PermissionStatus.notDetermined,
         PermissionStatus.restricted,
         PermissionStatus.limited,
       ]) {
