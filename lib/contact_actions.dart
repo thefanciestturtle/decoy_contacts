@@ -414,8 +414,8 @@ Future<CreateResult?> createFakeContacts(
       // guess, only on each phone getting its own.
       random ?? math.Random(),
       taken: [
-        // Those of the fakes of 2.0.2 and earlier whose ledger is lost, too,
-        // and those of real contacts, so no fake gets a real person's.
+        // Not only the ledger's: also those of fakes whose ledger is lost,
+        // and, as far as PhoneNumberPicker can tell, of real contacts.
         ...plan.phonesBefore,
         // Those of fakes the read missed (see _prunedToRead).
         for (final e in plan.ledger.entries.values) e.phone,

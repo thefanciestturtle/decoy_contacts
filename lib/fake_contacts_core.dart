@@ -103,7 +103,9 @@ String? _placeholderDigits(String template, String number) {
 /// often.
 ///
 /// The numbers already on the phone ([taken]) count as handed out, if the
-/// template can give them, whatever separators they were written with.
+/// template can give them, whatever separators they were written with. (Not
+/// if they were written in another form, as 07700 900123 is for +44 7700
+/// 900123; and once it starts again, they are handed out too.)
 class PhoneNumberPicker {
   PhoneNumberPicker(this.template, this.random,
       {Iterable<String> taken = const []})
@@ -433,7 +435,8 @@ Map<String, LedgerEntry> newlyCreatedRawIds({
 /// It is left out if it matches several planned entries, or if another new
 /// raw contact matches the same entry (say, a copy synced from another phone
 /// meanwhile): which one this app created can't be told then. Left out, it
-/// is only skipped by Create and never deleted.
+/// is never deleted, and a later Create makes that fake again, as it does
+/// once the ledger is lost (see [namesToCreate]).
 ///
 /// Two planned fakes can have the same name, phone and email, as names can
 /// hold spaces: "A B" "C" and "A" "B C". If the call is known to have made
