@@ -18,10 +18,11 @@ class FlutterContactsGateway implements ContactsGateway {
     if (before == PermissionStatus.granted) return PermissionAnswer.granted;
     final after =
         await FlutterContacts.permissions.request(PermissionType.readWrite);
-    // The plugin says "granted" for a request Android cut short (with no
-    // answers at all), so make sure. The user didn't refuse, so it isn't a
-    // denial: asking failed.
-    if (after == PermissionStatus.granted && !await hasPermission()) {
+    // The plugin says "not determined" after a request only if Android cut
+    // it short (with no answers at all). The user didn't refuse, so it isn't
+    // a denial: asking failed. (After an earlier refusal the plugin says
+    // "denied" for it instead, which can't be told from a new refusal.)
+    if (after == PermissionStatus.notDetermined) {
       throw StateError("permission request cut short");
     }
     if (after != PermissionStatus.granted) {
