@@ -1655,6 +1655,44 @@ void main() {
       expect(broken.createAllCalls.single.single.phone, allTen.first);
     });
 
+    test('the numbers already on the phone count too, whatever their '
+        'separators: of fakes of 2.0.2 whose ledger is lost, and of real '
+        'contacts', () async {
+      for (var d = 1; d < 10; d++) {
+        book.add('Zoe Z$d', phones: [d.isOdd ? '+1-555-01$d' : '+155501$d']);
+      }
+      // Also those of every raw contact of a merged contact. (Random(3)
+      // tries 1, then 6, before 0.)
+      book.merge(into: book.idOf('Zoe Z1'), from: book.idOf('Zoe Z6'));
+      // Else this test would prove nothing.
+      expect(PhoneNumberPicker('+1 555 01n', Random(3)).next(),
+          isNot(allTen.first));
+
+      await createFakeContacts(book, const LedgerStore(), make('Zen', 'Zoe'),
+          random: Random(3));
+      expect(book.createAllCalls.single.single.phone, allTen.first);
+    });
+
+    test('the numbers of fakes in the ledger that the read missed count too',
+        () async {
+      await createFakeContacts(
+          book, const LedgerStore(), make('Zen, Zima, Zeta', 'Zoe, Zach, Zed'),
+          random: Random(5));
+      final made = phones().values.toSet();
+      final left = allTen.difference(made).single;
+      book.missedByReads.addAll([for (final c in book.all) ...c.rawContactIds]);
+      // So the read isn't empty (see C14).
+      book.add('Alice Example', phones: ['+44 20 7946 0000']);
+      // Else this test would prove nothing.
+      expect(PhoneNumberPicker('+1 555 01n', Random(6)).next(), isNot(left));
+
+      final result = await createFakeContacts(book, const LedgerStore(),
+          make('Zen, Zima, Zeta', 'Zoe, Zach, Zed, Zia'),
+          random: Random(6));
+      expect((result!.created, result.alreadyExisted), (3, 9));
+      expect(book.createAllCalls.last.first.phone, left);
+    });
+
     test("a fake of version 2.0.2 whose ledger is lost isn't made again",
         () async {
       // As 2.0.2 made "Zoe Zen" with the default templates: the number from

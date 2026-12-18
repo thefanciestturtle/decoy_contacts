@@ -207,6 +207,12 @@ String enterNamesHint(SettingsPreview preview) {
 ///     27 last names × 28 first names = 756 fake contacts.
 ///     For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com
 ///
+/// A single fake whose phone number has no random digits is shown as it
+/// will be made, not as an example:
+///
+///     1 last name × 1 first name = 1 fake contact:
+///     Zoe Zen · +447700900123 · Zoe.Zen@example.com
+///
 /// With an empty name list it says so the same way, and which list to fill
 /// in:
 ///
@@ -239,17 +245,19 @@ PreviewText settingsPreviewText(SettingsPreview preview) {
     SettingsPreview preview,
     {required bool spoken}) {
   final n = preview.combinations;
+  // The only contact, exactly as Create makes it: not an example.
+  final bExact = n == 1 && !preview.phoneIsRandom;
   final sSum = [
     _count(preview.lastNameCount, "last name"),
     spoken ? " times " : " × ",
     _count(preview.firstNameCount, "first name"),
     spoken ? " makes " : " = ",
     n == 0 ? "no fake contacts" : _fakeContacts(n),
-    n == 1 ? ":" : ".",
+    bExact ? ":" : ".",
   ].join();
   if (n == 0) return (text: "$sSum\n${enterNamesHint(preview)}", phoneNumber: null);
   final sample = preview.sample!;
-  final out = StringBuffer("$sSum\n${n == 1 ? "" : "For example: "}");
+  final out = StringBuffer("$sSum\n${bExact ? "" : "For example: "}");
   (int, int)? phoneNumber;
   var bFirst = true;
   for (final (sPart, bPhone) in [

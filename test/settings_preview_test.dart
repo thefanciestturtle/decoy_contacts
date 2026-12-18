@@ -90,6 +90,19 @@ void main() {
         '+447700900123');
   });
 
+  test('the phone number is random if the template has an n', () {
+    for (final (phone, random) in [
+      (kDefaultPhoneTemplate, true),
+      ('+4477009001n3', true),
+      ('+447700900123', false),
+      ('+447700900NNN', false),
+      ('', false),
+    ]) {
+      expect(preview(settings(phone: phone)).phoneIsRandom, random,
+          reason: '"$phone"');
+    }
+  });
+
   test('another seed gives other digits', () {
     final numbers = {
       for (var seed = 0; seed < 20; seed++)

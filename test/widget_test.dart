@@ -618,8 +618,13 @@ void main() {
           'For example: Zach Zima · $us · Zima.Zach@example.org');
       await type('LastNames', 'Zima');
       expect(previewText(tester),
+          '1 last name × 1 first name = 1 fake contact.\n'
+          'For example: Zach Zima · $us · Zima.Zach@example.org');
+      // With no n, that is exactly the contact Create makes.
+      await type('PhoneNumberTemplate', '+447700900123');
+      expect(previewText(tester),
           '1 last name × 1 first name = 1 fake contact:\n'
-          'Zach Zima · $us · Zima.Zach@example.org');
+          'Zach Zima · +447700900123 · Zima.Zach@example.org');
       await type('LastNames', ' , ');
       expect(previewText(tester),
           '0 last names × 1 first name = no fake contacts.\n'

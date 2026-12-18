@@ -102,9 +102,8 @@ String? _placeholderDigits(String template, String number) {
 /// for the default. Then it starts again, so numbers repeat, each about as
 /// often.
 ///
-/// The numbers of fakes that exist already ([taken]) count as handed out,
-/// if the template can give them, whatever separators they were written
-/// with.
+/// The numbers already on the phone ([taken]) count as handed out, if the
+/// template can give them, whatever separators they were written with.
 class PhoneNumberPicker {
   PhoneNumberPicker(this.template, this.random,
       {Iterable<String> taken = const []})
