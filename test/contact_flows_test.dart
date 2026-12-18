@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:ui' show Tristate;
 
 import 'package:decoy_contacts/about_page.dart' show AboutPage, kAppVersion;
@@ -55,9 +56,21 @@ const String kDeleteFailed = "Couldn't delete fake contacts. Try again.";
 const String kCreateBody = 'They are added to the contacts on this phone.';
 const String kDeleteBody = 'Only contacts this app created are deleted.';
 
-/// The entry a fake with this name gets under [kSettings].
-LedgerEntry fakeEntry(String first, String last) =>
-    entryFor(FakeName(first, last), kDefaultPhoneTemplate, kDefaultEmailTemplate);
+/// The entry version 2.0.2 made for a fake with this name under
+/// [kSettings], with the number worked out from the last name. (Create now
+/// gives random numbers, but still recognises such a fake.)
+LedgerEntry fakeEntry(String first, String last) => legacyEntryFor(
+    FakeName(first, last), kDefaultPhoneTemplate, kDefaultEmailTemplate);
+
+/// A number the default template gives.
+final Matcher isDefaultRange = matches(RegExp(r'^\+447700900\d{3}$'));
+
+/// The seed of the preview's example in these tests (see [pumpApp]).
+const int kSampleSeed = 1;
+
+/// The phone number of the preview's example with [template].
+String samplePhone(String template) =>
+    generatePhoneNumber(template, Random(kSampleSeed));
 
 void setPrefs({Map<String, Object> ledger = const {}}) {
   SharedPreferences.setMockInitialValues({
@@ -66,10 +79,13 @@ void setPrefs({Map<String, Object> ledger = const {}}) {
   });
 }
 
+/// Starts the app. Its random phone numbers come from [random] (Random(2)
+/// if none), and the preview's example from [kSampleSeed].
 Future<void> pumpApp(WidgetTester tester, ContactsGateway contacts,
     {LedgerStore ledgerStore = const LedgerStore(),
     int createChunkSize = kCreateChunkSize,
-    int deleteChunkSize = kDeleteChunkSize}) async {
+    int deleteChunkSize = kDeleteChunkSize,
+    Random? random}) async {
   // Tall enough that both buttons are on screen.
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 1.0;
@@ -85,7 +101,9 @@ Future<void> pumpApp(WidgetTester tester, ContactsGateway contacts,
       contacts: contacts,
       ledgerStore: ledgerStore,
       createChunkSize: createChunkSize,
-      deleteChunkSize: deleteChunkSize));
+      deleteChunkSize: deleteChunkSize,
+      random: random ?? Random(2),
+      sampleSeed: kSampleSeed));
   await tester.pumpAndSettle();
 }
 
@@ -410,15 +428,18 @@ void main() {
       expect(resultText(tester), 'Created 4 fake contacts.');
       expect(book.displayNames, unorderedEquals(kFakeNames));
       final zoe = book.all.firstWhere((c) => c.displayName == 'Zoe Zen');
-      expect(zoe.phones, [fakeEntry('Zoe', 'Zen').phone]);
+      expect(zoe.phones.single, isDefaultRange);
       expect(zoe.emails, ['Zoe.Zen@example.com']);
+      // Each its own number.
+      expect({for (final c in book.all) ...c.phones}, hasLength(4));
 
       final ledger = await storedLedger();
       expect(ledger.length, 4);
       for (final c in book.all) {
         final entry = ledger.entries[c.rawContactIds.single]!;
-        final names = c.displayName.split(' ');
-        expect(entry, fakeEntry(names[0], names[1]));
+        final [first, last] = c.displayName.split(' ');
+        expect(entry, LedgerEntry(c.displayName, c.phones.single,
+            generateEmailAddress(kDefaultEmailTemplate, first, last)));
       }
       expect(buttonsEnabled(tester), isTrue);
     });
@@ -450,8 +471,9 @@ void main() {
       expect((await storedLedger()).length, 6);
     });
 
-    testWidgets('skips a contact identical to a fake even if the ledger is lost',
+    testWidgets('skips a fake of version 2.0.2 even if the ledger is lost',
         (tester) async {
+      // Its number came from its last name, so it can be worked out again.
       final e = fakeEntry('Zoe', 'Zen');
       final existing = book.add('Zoe Zen', phones: [e.phone], emails: [e.email]);
       await pumpApp(tester, book);
@@ -491,17 +513,21 @@ void main() {
       final ledger = await storedLedger();
       expect(ledger.length, 4);
       expect(ledger.entries.containsKey(raws[0]), isFalse); // Alice's own
-      expect(ledger.entries[raws[1]], fakeEntry('Zoe', 'Zen'));
+      final zoe = ledger.entries[raws[1]]!;
+      expect((zoe.name, zoe.email), ('Zoe Zen', 'Zoe.Zen@example.com'));
+      expect(zoe.phone, isDefaultRange);
     });
 
     testWidgets('fakes that Android merged with each other are each '
         'recorded, counted and deleted (C15)', (tester) async {
-      // "Zena Zen" and "Zen Zena" get the same number (Zen and Zena give
-      // the same digits), so Android merges them into one contact.
+      // With no n in the template, "Zena Zen" and "Zen Zena" get the same
+      // number, and Android, which takes the same words for the same name,
+      // merges them into one contact.
       SharedPreferences.setMockInitialValues({
         ...kSettings,
         'sListOfLastNames': 'Zen, Zena',
         'sListOfFirstNames': 'Zen, Zena',
+        'sPhoneNumberTemplate': '+447700900123',
       });
       book.mergeInto = (c) =>
           c.first == 'Zen' && c.last == 'Zena' ? book.idOf('Zena Zen') : null;
@@ -514,8 +540,10 @@ void main() {
       expect(raws, hasLength(2));
       final ledger = await storedLedger();
       expect(ledger.length, 4);
-      expect([ledger.entries[raws[0]], ledger.entries[raws[1]]],
-          [fakeEntry('Zena', 'Zen'), fakeEntry('Zen', 'Zena')]);
+      expect([ledger.entries[raws[0]], ledger.entries[raws[1]]], const [
+        LedgerEntry('Zena Zen', '+447700900123', 'Zena.Zen@example.com'),
+        LedgerEntry('Zen Zena', '+447700900123', 'Zen.Zena@example.com'),
+      ]);
 
       await tapAndOpenDialog(tester, kDeleteButton);
       expect(dialogText(tester),
@@ -1321,7 +1349,8 @@ void main() {
       await tapAndOpenDialog(tester, kCreateButton);
       expect(dialogText(tester).title, 'Create 4 fake contacts?');
 
-      // Meanwhile one of them appears, e.g. from a sync.
+      // Meanwhile one of them appears, e.g. from a sync: as version 2.0.2
+      // made it, so Create can tell.
       final e = fakeEntry('Zoe', 'Zen');
       book.add('Zoe Zen', phones: [e.phone], emails: [e.email]);
       await tester.tap(dialogButton('Create'));
@@ -1332,7 +1361,7 @@ void main() {
     });
 
     testWidgets('Create does no more than the dialog said', (tester) async {
-      // Identical to a fake, so Create asks about only 3.
+      // Identical to a fake of version 2.0.2, so Create asks about only 3.
       final e = fakeEntry('Zoe', 'Zen');
       final copy = book.add('Zoe Zen', phones: [e.phone], emails: [e.email]);
       await pumpApp(tester, book);
@@ -1669,18 +1698,19 @@ void main() {
         tester.widget<Text>(find.byKey(const Key('Preview'))).data;
 
     testWidgets('its count is what Create asks about, and its example is a '
-        'contact Create makes', (tester) async {
+        'contact Create makes, with a number of the same form', (tester) async {
       await pumpApp(tester, book);
       expect(previewText(tester),
           '2 last names × 2 first names = 4 fake contacts.\n'
-          'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
+          'For example: Zoe Zen · ${samplePhone(kDefaultPhoneTemplate)} · '
+          'Zoe.Zen@example.com');
 
       await tapAndOpenDialog(tester, kCreateButton);
       expect(dialogText(tester).title, 'Create 4 fake contacts?');
       await tester.tap(dialogButton('Create'));
       await tester.pumpAndSettle();
       final zoe = book.all.firstWhere((c) => c.displayName == 'Zoe Zen');
-      expect(zoe.phones, ['+447700900010']);
+      expect(zoe.phones.single, isDefaultRange);
       expect(zoe.emails, ['Zoe.Zen@example.com']);
     });
 
@@ -1694,7 +1724,8 @@ void main() {
       await tester.pump();
       expect(previewText(tester),
           '1 last name × 2 first names = 2 fake contacts.\n'
-          'For example: Zoe Zhao · +447700900047 · Zhao@example.org');
+          'For example: Zoe Zhao · ${samplePhone(kDefaultPhoneTemplate)} · '
+          'Zhao@example.org');
 
       // Straight away, before the edit is saved.
       await tapAndOpenDialog(tester, kCreateButton);
@@ -1702,7 +1733,7 @@ void main() {
       await tester.tap(dialogButton('Create'));
       await tester.pumpAndSettle();
       final zoe = book.all.firstWhere((c) => c.displayName == 'Zoe Zhao');
-      expect(zoe.phones, ['+447700900047']);
+      expect(zoe.phones.single, isDefaultRange);
       expect(zoe.emails, ['Zhao@example.org']);
     });
 
@@ -2951,7 +2982,8 @@ void main() {
       expect(fields(tester), kDefaults);
       expect(preview(tester),
           '27 last names × 28 first names = 756 fake contacts.\n'
-          'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
+          'For example: Zoe Zen · ${samplePhone(kDefaultPhoneTemplate)} · '
+          'Zoe.Zen@example.com');
       expect(find.text(warning), findsNothing);
       expect(resultText(tester), kReset);
       expect(resultIsError(tester), isFalse);

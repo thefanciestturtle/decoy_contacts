@@ -2,6 +2,7 @@
 // Kept free of Flutter and plugin imports so it can be unit tested directly.
 
 import 'dart:convert';
+import 'dart:math' as math;
 
 /// UK Ofcom range reserved for TV/film drama use: +44 7700 900000..900999.
 /// These numbers are never assigned to real subscribers.
@@ -28,11 +29,17 @@ List<String> parseNames(String csv) {
   return names;
 }
 
-/// Replaces each 'n' in [template] with a digit derived from successive
-/// characters of [lastName] (character code mod 10), or '0' once the name
-/// runs out. Deterministic, so the same names give the same numbers on every
-/// phone.
-String generatePhoneNumber(String template, String lastName) {
+/// Replaces each 'n' in [template] with a random digit from [random]. An
+/// empty template gives '' (no phone number).
+String generatePhoneNumber(String template, math.Random random) =>
+    _withDigits(template, _randomDigits(_placeholderCount(template), random));
+
+/// The phone number versions 2.0.2 and earlier gave a fake: each 'n' in
+/// [template] a digit from successive characters of [lastName] (character
+/// code mod 10), or '0' once the name runs out. So every fake with the same
+/// last name got the same number. Kept only to recognise the fakes those
+/// versions made (see [legacyEntryFor]).
+String legacyPhoneNumber(String template, String lastName) {
   final out = StringBuffer();
   var next = 0;
   for (var i = 0; i < template.length; i++) {
@@ -47,6 +54,89 @@ String generatePhoneNumber(String template, String lastName) {
     }
   }
   return out.toString();
+}
+
+/// How many n's [template] has: each becomes a digit.
+int _placeholderCount(String template) => 'n'.allMatches(template).length;
+
+/// [count] random digits from [random].
+String _randomDigits(int count, math.Random random) => String.fromCharCodes(
+    [for (var i = 0; i < count; i++) 0x30 + random.nextInt(10)]);
+
+/// [template] with its n's replaced, in order, by [digits] (one per n).
+String _withDigits(String template, String digits) {
+  final out = StringBuffer();
+  var next = 0;
+  for (var i = 0; i < template.length; i++) {
+    final ch = template[i];
+    out.write(ch == 'n' ? digits[next++] : ch);
+  }
+  return out.toString();
+}
+
+final RegExp _notDigitPlusOrN = RegExp(r'[^0-9+n]');
+
+/// The digits [number] has where [template] has its n's, if [template] can
+/// give that number; else null. Both are compared as fingerprints compare
+/// numbers (see [contactFingerprint]): only digits and "+" count, so the
+/// separators of either don't matter.
+String? _placeholderDigits(String template, String number) {
+  final t = template.replaceAll(_notDigitPlusOrN, '');
+  final p = _normalizePhone(number);
+  if (t.length != p.length) return null;
+  final digits = StringBuffer();
+  for (var i = 0; i < t.length; i++) {
+    if (t[i] == 'n') {
+      if (p[i] == '+') return null;
+      digits.write(p[i]);
+    } else if (t[i] != p[i]) {
+      return null;
+    }
+  }
+  return digits.toString();
+}
+
+/// Hands out the phone numbers of the fakes of one Create, from [template]
+/// as [generatePhoneNumber] makes them, so that no two are the same while
+/// the template has numbers left: 10 to the power of its n's, a thousand
+/// for the default. Then it starts again, so numbers repeat, each about as
+/// often.
+///
+/// The numbers of fakes that exist already ([taken]) count as handed out,
+/// if the template can give them, whatever separators they were written
+/// with.
+class PhoneNumberPicker {
+  PhoneNumberPicker(this.template, this.random,
+      {Iterable<String> taken = const []})
+      : _count = _placeholderCount(template) {
+    for (final number in taken) {
+      final digits = _placeholderDigits(template, number);
+      if (digits != null) _used.add(digits);
+    }
+  }
+
+  final String template;
+  final math.Random random;
+
+  /// How many n's the template has.
+  final int _count;
+
+  /// How many numbers the template can give; null if more than an int
+  /// holds (more than 18 n's): it never runs out then.
+  late final int? _room = _count > 18 ? null : math.pow(10, _count).toInt();
+
+  /// The digits in place of the n's of each number handed out (or taken)
+  /// since it last started again.
+  final Set<String> _used = {};
+
+  /// A number not handed out (or taken) yet, while there are any left.
+  String next() {
+    if (_used.length == _room) _used.clear();
+    while (true) {
+      final digits = _randomDigits(_count, random);
+      if (_used.add(digits)) return _withDigits(template, digits);
+    }
+  }
 }
 
 final RegExp _emailPlaceholder = RegExp('FIRST|LAST');
@@ -138,16 +228,27 @@ class LedgerEntry {
   String toString() => 'LedgerEntry($name, $phone, $email)';
 }
 
-/// The entry for a fake contact made from [name] with the given templates.
-/// An empty template means the contact gets no phone number or email.
-LedgerEntry entryFor(FakeName name, String phoneTemplate, String emailTemplate) =>
+/// The entry for a fake contact made from [name], with the phone number
+/// [phone] ('' for none) and the email address [emailTemplate] gives (none
+/// if it is empty).
+LedgerEntry entryFor(FakeName name,
+        {required String phone, required String emailTemplate}) =>
     LedgerEntry(
       name.displayName,
-      phoneTemplate.isEmpty ? '' : generatePhoneNumber(phoneTemplate, name.last),
+      phone,
       emailTemplate.isEmpty
           ? ''
           : generateEmailAddress(emailTemplate, name.first, name.last),
     );
+
+/// The entry versions 2.0.2 and earlier made for [name] with these
+/// templates: the same, but with the number [legacyPhoneNumber] works out
+/// from the last name.
+LedgerEntry legacyEntryFor(
+        FakeName name, String phoneTemplate, String emailTemplate) =>
+    entryFor(name,
+        phone: legacyPhoneNumber(phoneTemplate, name.last),
+        emailTemplate: emailTemplate);
 
 /// Raw contacts this app created, keyed by Android raw contact ID, with the
 /// name, phone number and email address each was created with.
@@ -238,10 +339,16 @@ Iterable<String> fingerprintsOf(
 /// A name is skipped if it's a tracked fake that's still present (in [book],
 /// or among [alsoPresent]: raw contacts known to exist that a read of the
 /// address book missed), or if some raw contact already has exactly the
-/// name, phone and email this name would be created with (listed in [existingFingerprints], matched via
-/// [fingerprintOf]). The second check stops a duplicate set appearing even
-/// if the ledger is lost, e.g. after the app's data is cleared. It only
-/// prevents creation; deletion never relies on it.
+/// name, phone and email [fingerprintOf] gives for it (listed in
+/// [existingFingerprints]).
+///
+/// Create passes the details versions 2.0.2 and earlier gave a fake (see
+/// [legacyEntryFor]): their numbers came from the name, so the second check
+/// stops a second set of those fakes appearing if the ledger is lost, e.g.
+/// after the app's data is cleared. (A later fake's random number can't be
+/// worked out again, so once the ledger is lost, Create makes that fake
+/// again; unless the template has no n, and so gives the same number either
+/// way.) It only prevents creation; deletion never relies on it.
 List<FakeName> namesToCreate(
   List<FakeName> wanted,
   Ledger ledger,

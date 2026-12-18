@@ -4,6 +4,13 @@ import 'package:decoy_contacts/settings_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const String kNoN = 'There is no n, so every contact gets the same number.';
+const String kSomeReal = 'Some of these numbers may belong to real people.';
+const String kOneReal = 'This number may belong to a real person.';
+
+/// [warning], then the note that the numbers may be real people's: a
+/// template with a character a phone number can't have isn't in the range
+/// kept for fiction.
+String withNote(String warning) => '$warning\n$kSomeReal';
 const String kNotAnAddress =
     "This doesn't look like an email address (FIRST.LAST@example.com).";
 
@@ -13,12 +20,25 @@ String? email(String template,
 
 void main() {
   group('phoneTemplateWarning', () {
-    test('none for the defaults, an empty template or usual separators and '
-        'dial characters', () {
+    test('none for the default, an empty template, or the UK drama range '
+        'with separators or fewer n', () {
       for (final t in [
         kDefaultPhoneTemplate,
         '',
         '+44 7700 900nnn',
+        '+44 (7700) 900-nnn',
+        '+44.7700.900/nnn',
+        '+4477009001nn',
+        '+44 7700 9005n9',
+      ]) {
+        expect(phoneTemplateWarning(t), isNull, reason: t);
+      }
+    });
+
+    test('outside that range, the numbers may be real people\'s; the usual '
+        'separators and dial characters are fine', () {
+      for (final t in [
+        '+1nnnnnnnnnn',
         '(555) 01nn-nnnn',
         '555.01nn',
         '089/1234nn',
@@ -26,39 +46,58 @@ void main() {
         '+1 555 01nn#',
         '555 01nn,123',
         '555 01nn;123',
+        // The national form: outside the UK, a number of the phone's own
+        // country.
+        '07700 900nnn',
+        '0044 7700 900nnn',
+        '+44 (0)7700 900nnn',
+        // Wider than the range, or past it.
+        '+44770090nnnn',
+        '+447700900nnnn',
+        '+447700901nnn',
+        // Dial characters change what is dialled.
+        '+447700900nnn#',
+        '*67 +447700900nnn',
+        '+447700900nnn,1',
+        '+447700900nnn;1',
+        'n',
       ]) {
-        expect(phoneTemplateWarning(t), isNull, reason: t);
+        expect(phoneTemplateWarning(t), kSomeReal, reason: t);
       }
     });
 
-    test('no n: every contact gets the same number', () {
+    test('no n: every contact gets the same number, which may be a real '
+        'person\'s outside the range', () {
       expect(phoneTemplateWarning('+447700900123'), kNoN);
+      expect(phoneTemplateWarning('+44 7700 900 999'), kNoN);
+      expect(phoneTemplateWarning('+15555550123'), '$kNoN\n$kOneReal');
+      expect(phoneTemplateWarning('07700 900123'), '$kNoN\n$kOneReal');
     });
 
     test('characters a phone number can\'t have, each named once', () {
       expect(phoneTemplateWarning('+44 7700 900nnx'),
-          'A phone number can\'t contain “x”.');
+          withNote('A phone number can\'t contain “x”.'));
       expect(phoneTemplateWarning('+44@7700_900nnn@'),
-          'A phone number can\'t contain “@” or “_”.');
+          withNote('A phone number can\'t contain “@” or “_”.'));
       expect(phoneTemplateWarning('abc nnn'),
-          'A phone number can\'t contain “a”, “b” or “c”.');
+          withNote('A phone number can\'t contain “a”, “b” or “c”.'));
     });
 
     test('an emoji is named whole', () {
       expect(phoneTemplateWarning('+44 7700 \u{1F4DE} nnn'),
-          'A phone number can\'t contain “\u{1F4DE}”.');
+          withNote('A phone number can\'t contain “\u{1F4DE}”.'));
     });
 
     test('a long list of characters is cut short', () {
       expect(phoneTemplateWarning('abcdefgh nnn'),
-          'A phone number can\'t contain “a”, “b”, “c”, “d”, “e” or 3 more.');
+          withNote('A phone number can\'t contain “a”, “b”, “c”, “d”, “e” or 3 more.'));
     });
 
     test('a joiner after a variation selector or a virama is shown as typed',
         () {
       // The rainbow flag: white flag, variation selector, joiner, rainbow.
       expect(phoneTemplateWarning('+44 \u{1F3F3}\uFE0F\u200D\u{1F308} nnn'),
-          'A phone number can\'t contain “\u{1F3F3}\uFE0F\u200D\u{1F308}”.');
+          withNote('A phone number can\'t contain “\u{1F3F3}\uFE0F\u200D\u{1F308}”.'));
       // Devanagari ka, virama, joiner, ssa; flagged here for the space before it.
       expect(email(kDefaultEmailTemplate, first: ['A \u0915\u094D\u200D\u0937']),
           '“A \u0915\u094D\u200D\u0937” can\'t be part of an email address, '
@@ -67,34 +106,34 @@ void main() {
 
     test('a straight quote and an emoji sequence are shown as typed', () {
       expect(phoneTemplateWarning('+44 "7700" nnn'),
-          'A phone number can\'t contain “"”.');
+          withNote('A phone number can\'t contain “"”.'));
       expect(phoneTemplateWarning('+44 \u{1F468}\u200D\u{1F469}\u200D\u{1F467} nnn'),
-          'A phone number can\'t contain '
-          '“\u{1F468}\u200D\u{1F469}\u200D\u{1F467}”.');
+          withNote('A phone number can\'t contain '
+              '“\u{1F468}\u200D\u{1F469}\u200D\u{1F467}”.'));
     });
 
     test('an emoji with a skin tone, and a letter with an accent, are named '
         'whole', () {
       expect(phoneTemplateWarning('+44 \u{1F44D}\u{1F3FD} nnn'),
-          'A phone number can\'t contain “\u{1F44D}\u{1F3FD}”.');
+          withNote('A phone number can\'t contain “\u{1F44D}\u{1F3FD}”.'));
       expect(phoneTemplateWarning('+44 7700 900nn\u0301'),
-          'A phone number can\'t contain “n\u0301”.');
+          withNote('A phone number can\'t contain “n\u0301”.'));
       // A lone accent can't be seen on its own.
       expect(phoneTemplateWarning('\u0301+44 7700 900nnn'),
-          'A phone number can\'t contain “<U+0301>”.');
+          withNote('A phone number can\'t contain “<U+0301>”.'));
       // A zero-width joiner joins the digit before it, and is named.
       expect(phoneTemplateWarning('+44 1\u200Dnnn'),
-          'A phone number can\'t contain “1<U+200D>”.');
+          withNote('A phone number can\'t contain “1<U+200D>”.'));
     });
 
     test('characters that can\'t be seen are named by their code', () {
       expect(phoneTemplateWarning('+44\u200B7700\u00A0900nnn'),
-          'A phone number can\'t contain “<U+200B>” or “<U+00A0>”.');
+          withNote('A phone number can\'t contain “<U+200B>” or “<U+00A0>”.'));
     });
 
-    test('both, e.g. a capital N', () {
+    test('all three, e.g. a capital N', () {
       expect(phoneTemplateWarning('+447700900NNN'),
-          'A phone number can\'t contain “N”.\n$kNoN');
+          'A phone number can\'t contain “N”.\n$kNoN\n$kOneReal');
     });
   });
 

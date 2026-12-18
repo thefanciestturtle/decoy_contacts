@@ -13,6 +13,17 @@ import 'fake_contacts_core.dart';
 /// so an "n" with an accent doesn't.
 final RegExp _phoneTemplateCharacter = RegExp(r'^[0-9n+ \-().\/*#,;]$');
 
+/// The separators of [_phoneTemplateCharacter]: they don't change the
+/// number.
+final RegExp _phoneSeparator = RegExp(r'[ \-().\/]');
+
+/// A template, without separators, whose every number is in a range kept
+/// for fiction, so never anyone's: the UK range Ofcom reserves for TV and
+/// film, +44 7700 900000 to 900999, in the international form. (The
+/// national form, 07700 900000, would be read as a number of the phone's
+/// own country outside the UK.) A digit in place of an n narrows it down.
+final RegExp _fictionalPhoneTemplate = RegExp(r'^\+447700900[0-9n]{3}$');
+
 final RegExp _whitespace = RegExp(r'\s');
 
 /// A name of ASCII letters and digits only.
@@ -47,7 +58,9 @@ final RegExp _localCharacters = RegExp(r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~\-]+$");
 final RegExp _domainLabel = RegExp(r'^[A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?$');
 
 /// A warning about the phone number template (already trimmed), or null.
-/// An empty template is fine: the fakes get no phone number.
+/// An empty template is fine: the fakes get no phone number. Unless all its
+/// numbers are in a range kept for fiction ([_fictionalPhoneTemplate]), it
+/// also says they may be real people's: its n's become random digits.
 String? phoneTemplateWarning(String template) {
   if (template.isEmpty) return null;
   final bad = <String>{
@@ -60,6 +73,11 @@ String? phoneTemplateWarning(String template) {
     if (bad.isNotEmpty) "A phone number can't contain ${_orList(bad.toList())}.",
     if (!template.contains('n'))
       "There is no n, so every contact gets the same number.",
+    if (!_fictionalPhoneTemplate
+        .hasMatch(template.replaceAll(_phoneSeparator, '')))
+      template.contains('n')
+          ? "Some of these numbers may belong to real people."
+          : "This number may belong to a real person.",
   ]);
 }
 

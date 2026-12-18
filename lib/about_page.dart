@@ -81,8 +81,8 @@ const List<(String, List<String>)> kAboutSections = [
   ]),
   ('Create and Delete', [
     'Create adds a fake contact for each first name with each last name. '
-        'In the phone number template, each n becomes a digit. In the email '
-        'address template, FIRST and LAST become the names.',
+        'In the phone number template, each n becomes a random digit. In the '
+        'email address template, FIRST and LAST become the names.',
     'Delete only removes fake contacts this app created, and only if their '
         'name, phone number and email address are still as it made them. It '
         'never deletes your real contacts, even ones with the same name.',

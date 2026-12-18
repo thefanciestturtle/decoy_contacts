@@ -31,6 +31,8 @@ class MyHomePage extends StatefulWidget {
     this.ledgerStore = const LedgerStore(),
     this.createChunkSize = kCreateChunkSize,
     this.deleteChunkSize = kDeleteChunkSize,
+    this.random,
+    this.sampleSeed,
   });
 
   final String title;
@@ -42,6 +44,14 @@ class MyHomePage extends StatefulWidget {
   /// ones, to see progress with only a few contacts).
   final int createChunkSize;
   final int deleteChunkSize;
+
+  /// Picks the digits of the fakes' phone numbers (tests pass a seeded
+  /// one); null for a new [math.Random].
+  final math.Random? random;
+
+  /// The seed of the example's phone number in the preview (see
+  /// previewSettings); null for one from [random].
+  final int? sampleSeed;
 
   @override
   State<MyHomePage> createState() => _MyHomePageState();
@@ -75,6 +85,12 @@ class _MyHomePageState extends State<MyHomePage> with WidgetsBindingObserver {
   final ValueNotifier<PreviewText?> _preview = ValueNotifier(null);
   Settings? _previewSettings;
 
+  late final math.Random _random = widget.random ?? math.Random();
+
+  /// The example in the preview keeps its phone number's digits while this
+  /// page is open (see previewSettings).
+  late final int _sampleSeed = widget.sampleSeed ?? _random.nextInt(1 << 32);
+
   /// What the settings as typed allow: Create only with at least one last
   /// and one first name (the preview says why not), and the warnings shown
   /// under the template fields (see input_checks.dart).
@@ -98,7 +114,7 @@ class _MyHomePageState extends State<MyHomePage> with WidgetsBindingObserver {
     final settings = _settings;
     if (settings == _previewSettings) return;
     _previewSettings = settings;
-    final preview = previewSettings(settings);
+    final preview = previewSettings(settings, sampleSeed: _sampleSeed);
     _preview.value = settingsPreviewText(preview);
     if (_emailCheck?.template != settings.emailTemplate) {
       _emailCheck = EmailTemplateCheck(settings.emailTemplate);
@@ -682,7 +698,8 @@ class _MyHomePageState extends State<MyHomePage> with WidgetsBindingObserver {
         preview: (settings) =>
             previewCreate(widget.contacts, widget.ledgerStore, settings),
         nothingToDo: (settings, preview) => preview.toCreate == 0
-            ? nothingToCreateMessage(preview, previewSettings(settings))
+            ? nothingToCreateMessage(
+                preview, previewSettings(settings, sampleSeed: _sampleSeed))
             : null,
         confirmation: createConfirmation,
         action: (settings, preview) => createFakeContacts(
@@ -690,7 +707,8 @@ class _MyHomePageState extends State<MyHomePage> with WidgetsBindingObserver {
             atMost: preview.toCreate,
             chunkSize: widget.createChunkSize,
             onProgress: _showProgress(creating: true),
-            stopRequested: () => _stopRequested),
+            stopRequested: () => _stopRequested,
+            random: _random),
         describe: createdMessage,
         failed: createFailedMessage,
       );

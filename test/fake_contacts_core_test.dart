@@ -1,12 +1,39 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:decoy_contacts/fake_contacts_core.dart';
 
-/// The ledger entry for a fake made with the default templates.
-LedgerEntry fake(String first, String last) =>
-    entryFor(FakeName(first, last), kDefaultPhoneTemplate, kDefaultEmailTemplate);
+/// A ledger entry for a fake made with the default templates. Its number is
+/// the one version 2.0.2 gave it (any would do): so the fakes of a last
+/// name share it, as the tests of fakes that Android merged need.
+LedgerEntry fake(String first, String last) => legacyEntryFor(
+    FakeName(first, last), kDefaultPhoneTemplate, kDefaultEmailTemplate);
+
+/// The digits [count] calls of nextInt(10) on [Random] ([seed]) give.
+String digitsOf(int seed, int count) {
+  final random = Random(seed);
+  return [for (var i = 0; i < count; i++) random.nextInt(10)].join();
+}
+
+/// [count] numbers from [picker].
+List<String> pick(PhoneNumberPicker picker, int count) =>
+    [for (var i = 0; i < count; i++) picker.next()];
+
+/// Each of [numbers] with how often it is there.
+Map<String, int> counts(List<String> numbers) {
+  final counts = <String, int>{};
+  for (final n in numbers) {
+    counts[n] = (counts[n] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/// Every number '+1nn' gives.
+final Set<String> kAllPlus1nn = {
+  for (var i = 0; i < 100; i++) '+1${i.toString().padLeft(2, '0')}',
+};
 
 /// Fingerprints of a contact holding exactly what [e] recorded.
 Set<String> fingerprintsMatching(LedgerEntry e) => fingerprintsOf(e.name,
@@ -21,15 +48,112 @@ void main() {
   });
 
   group('generatePhoneNumber', () {
-    test('default template stays in the Ofcom drama range', () {
-      final n = generatePhoneNumber(kDefaultPhoneTemplate, 'Zaragoza');
-      expect(n, matches(RegExp(r'^\+447700900\d{3}$')));
+    test('each n becomes the next random digit; the rest stays as it is', () {
+      final d = digitsOf(7, 5);
+      expect(generatePhoneNumber('+44 (n) 7700-9nn.n/n', Random(7)),
+          '+44 (${d[0]}) 7700-9${d[1]}${d[2]}.${d[3]}/${d[4]}');
+      expect(generatePhoneNumber(kDefaultPhoneTemplate, Random(1)),
+          '+447700900${digitsOf(1, 3)}');
     });
 
-    test('is deterministic and pads short names with 0', () {
-      // 'Z' = 90, 'e' = 101, 'n' = 110 -> 0, 1, 0
-      expect(generatePhoneNumber('+1nnnn', 'Zen'), '+10100');
-      expect(generatePhoneNumber('+1nnnn', 'Zen'), '+10100');
+    test('default template stays in the Ofcom drama range', () {
+      for (var seed = 0; seed < 100; seed++) {
+        expect(generatePhoneNumber(kDefaultPhoneTemplate, Random(seed)),
+            matches(RegExp(r'^\+447700900\d{3}$')));
+      }
+    });
+
+    test('gives every digit', () {
+      final random = Random(3);
+      expect({for (var i = 0; i < 200; i++) generatePhoneNumber('n', random)},
+          {for (var d = 0; d < 10; d++) '$d'});
+    });
+
+    test('a template without n is the number; an empty one gives none', () {
+      expect(generatePhoneNumber('+447700900123', Random(1)), '+447700900123');
+      expect(generatePhoneNumber('', Random(1)), '');
+    });
+  });
+
+  test('legacyPhoneNumber works out the digits from the last name, padding '
+      'with 0, as 2.0.2 did', () {
+    // 'Z' = 90, 'e' = 101, 'n' = 110 -> 0, 1, 0
+    expect(legacyPhoneNumber('+1nnnn', 'Zen'), '+10100');
+    expect(legacyPhoneNumber(kDefaultPhoneTemplate, 'Zen'), '+447700900010');
+    // 'i' = 105, 'm' = 109
+    expect(legacyPhoneNumber(kDefaultPhoneTemplate, 'Zima'), '+447700900059');
+    expect(legacyPhoneNumber('', 'Zen'), '');
+  });
+
+  group('PhoneNumberPicker', () {
+    test('gives each number of the template once before any repeats', () {
+      final picker = PhoneNumberPicker('+1nn', Random(1));
+      final first = pick(picker, 100);
+      expect(first.toSet(), kAllPlus1nn);
+      // In a random order.
+      expect(first, isNot(orderedEquals(first.toList()..sort())));
+    });
+
+    test('then starts again: each number repeats about as often', () {
+      final numbers = pick(PhoneNumberPicker('+1nn', Random(2)), 250);
+      expect(numbers.sublist(100, 200).toSet(), kAllPlus1nn);
+      expect(counts(numbers).values.toSet(), {2, 3});
+    });
+
+    test('the default template: the default lists get 756 different numbers, '
+        'and 1,000 before any repeats', () {
+      final picker = PhoneNumberPicker(kDefaultPhoneTemplate, Random(3));
+      expect(pick(picker, 756).toSet(), hasLength(756));
+      final all = pick(PhoneNumberPicker(kDefaultPhoneTemplate, Random(4)), 1000);
+      expect(all.toSet(), hasLength(1000));
+      expect(all, everyElement(matches(RegExp(r'^\+447700900\d{3}$'))));
+    });
+
+    test('numbers taken already come only once the others are used, whatever '
+        'their separators', () {
+      final taken = [
+        for (final n in kAllPlus1nn.skip(3)) '${n.substring(0, 3)} ${n[3]}',
+      ];
+      final picker = PhoneNumberPicker('+1nn', Random(5), taken: taken);
+      expect(pick(picker, 3).toSet(), kAllPlus1nn.take(3).toSet());
+      // Then it starts again, with them too.
+      expect(pick(picker, 100).toSet(), kAllPlus1nn);
+    });
+
+    test('a template with separators takes numbers written without them', () {
+      final taken = kAllPlus1nn.skip(1).toList();
+      final picker = PhoneNumberPicker('+1 (n)-n', Random(6), taken: taken);
+      expect(picker.next(), '+1 (0)-0');
+    });
+
+    test("numbers the template can't give are ignored", () {
+      final picker = PhoneNumberPicker('+1nn', Random(7), taken: [
+        '+200', '+1000', '+10', '100', '+1+0', '', for (var i = 0; i < 9; i++) '+20$i',
+      ]);
+      expect(pick(picker, 100).toSet(), kAllPlus1nn);
+    });
+
+    test('a template without n gives its number every time; an empty one, '
+        'none', () {
+      expect(
+          pick(PhoneNumberPicker('+447700900123', Random(1),
+              taken: ['+447700900123']), 3),
+          List.filled(3, '+447700900123'));
+      expect(pick(PhoneNumberPicker('', Random(1)), 2), ['', '']);
+    });
+
+    test('with many n, it never runs out', () {
+      final template = 'n' * 19;
+      final numbers = pick(PhoneNumberPicker(template, Random(8)), 1000);
+      expect(numbers.toSet(), hasLength(1000));
+      expect(numbers, everyElement(matches(RegExp(r'^\d{19}$'))));
+    });
+
+    test('the same seed gives the same numbers', () {
+      expect(pick(PhoneNumberPicker(kDefaultPhoneTemplate, Random(9)), 20),
+          pick(PhoneNumberPicker(kDefaultPhoneTemplate, Random(9)), 20));
+      expect(pick(PhoneNumberPicker(kDefaultPhoneTemplate, Random(9)), 20),
+          isNot(pick(PhoneNumberPicker(kDefaultPhoneTemplate, Random(10)), 20)));
     });
   });
 
@@ -68,18 +192,29 @@ void main() {
 
   group('entryFor', () {
     test('records the phone and email the fake gets', () {
-      final e = fake('Zoe', 'Zen');
+      final e = entryFor(const FakeName('Zoe', 'Zen'),
+          phone: '+447700900123', emailTemplate: kDefaultEmailTemplate);
       expect(e.name, 'Zoe Zen');
-      expect(e.phone, generatePhoneNumber(kDefaultPhoneTemplate, 'Zen'));
+      expect(e.phone, '+447700900123');
       expect(e.email, 'Zoe.Zen@example.com');
       expect(e.fingerprint, contactFingerprint('Zoe Zen', e.phone, e.email));
     });
 
-    test('empty templates give no phone or email', () {
-      final e = entryFor(const FakeName('Zoe', 'Zen'), '', '');
+    test('no phone, and an empty email template, give no phone or email', () {
+      final e = entryFor(const FakeName('Zoe', 'Zen'), phone: '', emailTemplate: '');
       expect(e.phone, '');
       expect(e.email, '');
       expect(e.fingerprint, contactFingerprint('Zoe Zen', '', ''));
+    });
+
+    test('legacyEntryFor gives the number 2.0.2 worked out from the last '
+        'name', () {
+      expect(
+          legacyEntryFor(const FakeName('Zoe', 'Zima'), kDefaultPhoneTemplate,
+              kDefaultEmailTemplate),
+          const LedgerEntry('Zoe Zima', '+447700900059', 'Zoe.Zima@example.com'));
+      expect(legacyEntryFor(const FakeName('Zoe', 'Zen'), '', ''),
+          const LedgerEntry('Zoe Zen', '', ''));
     });
   });
 
@@ -205,7 +340,7 @@ void main() {
       const zoe = FakeName('Zoe', 'Zen');
       final existing = fingerprintsOf(
         'Zoe Zen',
-        [generatePhoneNumber(kDefaultPhoneTemplate, 'Zen')],
+        [legacyPhoneNumber(kDefaultPhoneTemplate, 'Zen')],
         ['ZOE.ZEN@example.com', 'other@example.org'],
       ).toSet();
       expect(
@@ -461,7 +596,8 @@ void main() {
     group('two planned fakes with the same name, phone and email', () {
       // Names can hold spaces: "A B" "C" and "A" "B C" are both "A B C",
       // and with templates that give no n or FIRST/LAST, the same details.
-      final abc = entryFor(const FakeName('A B', 'C'), '+447700900123', '');
+      final abc = entryFor(const FakeName('A B', 'C'),
+          phone: '+447700900123', emailTemplate: '');
       Map<String, LedgerEntry> recorded(List<String> raws,
               {bool allCreated = false}) =>
           createdBeforeFailure(
@@ -671,7 +807,8 @@ void main() {
     });
 
     test('deletes a fake made without phone or email', () {
-      final bare = entryFor(const FakeName('Zoe', 'Zen'), '', '');
+      final bare =
+          entryFor(const FakeName('Zoe', 'Zen'), phone: '', emailTemplate: '');
       final plan = planDelete(Ledger({'20': bare}), {'c20': ['20']},
           {'20': fingerprintsOf('Zoe Zen', [], []).toSet()});
       expect(plan.rawContactIdsToDelete, ['20']);
