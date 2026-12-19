@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/rendering.dart';
@@ -16,15 +17,24 @@ import 'package:decoy_contacts/settings_store.dart';
 import 'in_memory_contacts_gateway.dart';
 import 'talkback_announcements.dart';
 
-const String kDefaultPreview =
-    '27 last names × 28 first names = 756 fake contacts.\n'
-    'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com';
+/// The seed of the preview's example (see [pumpMyApp]).
+const int kSampleSeed = 1;
 
-/// Shows [app] (by default the app without a contacts plugin), and unmounts
-/// it again while the test still runs: an edit that wasn't saved yet (say,
-/// the test failed) is saved on dispose, and must not land in the next
-/// test's settings.
-Future<void> pumpMyApp(WidgetTester tester, [Widget app = const MyApp()]) async {
+/// The phone number of the preview's example with [template].
+String samplePhone(String template) =>
+    generatePhoneNumber(template, Random(kSampleSeed));
+
+final String kDefaultPreview =
+    '27 last names × 28 first names = 756 fake contacts.\n'
+    'For example: Zoe Zen · ${samplePhone(kDefaultPhoneTemplate)} · '
+    'Zoe.Zen@example.com';
+
+/// Shows [app] (by default the app without a contacts plugin, with the
+/// preview's example from [kSampleSeed]), and unmounts it again while the
+/// test still runs: an edit that wasn't saved yet (say, the test failed) is
+/// saved on dispose, and must not land in the next test's settings.
+Future<void> pumpMyApp(WidgetTester tester,
+    [Widget app = const MyApp(sampleSeed: kSampleSeed)]) async {
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -156,9 +166,9 @@ void main() {
   });
 
   testWidgets("Fake Contacts 1.8's default phone template is kept like any "
-      'other, with no warning', (WidgetTester tester) async {
-    // In Algeria's country code (+213); the app doesn't warn about real
-    // number ranges.
+      'other, with only the note that its numbers may be real', (WidgetTester tester) async {
+    // In Algeria's country code (+213): the app only notes that the numbers
+    // may be real people's, as for any template outside the UK drama range.
     SharedPreferences.setMockInitialValues({
       'sListOfLastNames': 'Zen',
       'sListOfFirstNames': 'Zoe',
@@ -169,8 +179,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('+2134567nnnn'), findsOneWidget);
-    final field = find.byKey(const Key('PhoneNumberTemplate'));
-    expect(tester.widget<TextField>(field).decoration!.helper, isNull);
+    expect(find.text('Some of these numbers may belong to real people.'),
+        findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('sPhoneNumberTemplate'), '+2134567nnnn');
   });
@@ -568,11 +578,12 @@ void main() {
       final semantics = tester.ensureSemantics();
       final label =
           tester.getSemantics(find.byKey(const Key('Preview'))).attributedLabel;
+      final phone = samplePhone(kDefaultPhoneTemplate);
       expect(label.string,
           '27 last names times 28 first names makes 756 fake contacts.\n'
-          'For example: Zoe Zen, +447700900010, Zoe.Zen@example.com');
+          'For example: Zoe Zen, $phone, Zoe.Zen@example.com');
       final spellOut = label.attributes.single as SpellOutStringAttribute;
-      expect(spellOut.range.textInside(label.string), '+447700900010');
+      expect(spellOut.range.textInside(label.string), phone);
       semantics.dispose();
     });
 
@@ -587,23 +598,33 @@ void main() {
         await tester.pump();
       }
 
+      // The example's number keeps its digits while the names change.
+      final uk = samplePhone(kDefaultPhoneTemplate);
       await type('LastNames', 'Zima, Zen');
       expect(previewText(tester),
           '2 last names × 28 first names = 56 fake contacts.\n'
-          'For example: Zoe Zima · +447700900059 · Zoe.Zima@example.com');
+          'For example: Zoe Zima · $uk · Zoe.Zima@example.com');
       await type('FirstNames', 'Zach');
       expect(previewText(tester),
           '2 last names × 1 first name = 2 fake contacts.\n'
-          'For example: Zach Zima · +447700900059 · Zach.Zima@example.com');
+          'For example: Zach Zima · $uk · Zach.Zima@example.com');
       await type('PhoneNumberTemplate', '+1 555 01nn');
       await type('EmailAddressTemplate', 'LAST.FIRST@example.org');
+      // The same digits, as far as the template has n's.
+      final us = samplePhone('+1 555 01nn');
+      expect(us.substring(9), uk.substring(10, 12));
       expect(previewText(tester),
           '2 last names × 1 first name = 2 fake contacts.\n'
-          'For example: Zach Zima · +1 555 0105 · Zima.Zach@example.org');
+          'For example: Zach Zima · $us · Zima.Zach@example.org');
       await type('LastNames', 'Zima');
       expect(previewText(tester),
+          '1 last name × 1 first name = 1 fake contact.\n'
+          'For example: Zach Zima · $us · Zima.Zach@example.org');
+      // With no n, that is exactly the contact Create makes.
+      await type('PhoneNumberTemplate', '+447700900123');
+      expect(previewText(tester),
           '1 last name × 1 first name = 1 fake contact:\n'
-          'Zach Zima · +1 555 0105 · Zima.Zach@example.org');
+          'Zach Zima · +447700900123 · Zima.Zach@example.org');
       await type('LastNames', ' , ');
       expect(previewText(tester),
           '0 last names × 1 first name = no fake contacts.\n'
@@ -620,6 +641,29 @@ void main() {
       // None of it was saved yet.
       expect(prefs.getString('sListOfLastNames'), startsWith('Zen,Zaragoza'));
       await tester.pumpAndSettle(kSaveDelay);
+    });
+
+    testWidgets("the example's number differs from one start of the app to "
+        'the next, and stays while the names are edited',
+        (WidgetTester tester) async {
+      String number() =>
+          RegExp(r'\+447700900\d{3}').stringMatch(previewText(tester)!)!;
+      final numbers = <String>{};
+      for (var i = 0; i < 4; i++) {
+        await tester.pumpWidget(const MyApp());
+        await tester.pumpAndSettle();
+        final first = number();
+        numbers.add(first);
+        for (final names in ['Zen', 'Zen, Zima', 'Zima, Zen, Zeta']) {
+          await tester.enterText(find.byKey(const Key('LastNames')), names);
+          await tester.pump();
+          expect(number(), first, reason: names);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+      // (Four the same would happen once in a billion runs.)
+      expect(numbers.length, greaterThan(1));
     });
 
     testWidgets('moving only the cursor doesn\'t rebuild it',
@@ -653,7 +697,8 @@ void main() {
           home: MyHomePage(
               title: kAppName,
               contacts: InMemoryContactsGateway(),
-              settingsStore: store)));
+              settingsStore: store,
+              sampleSeed: kSampleSeed)));
       await tester.pump();
       expect(previewText(tester), isNull);
 
@@ -669,7 +714,8 @@ void main() {
           home: MyHomePage(
               title: kAppName,
               contacts: InMemoryContactsGateway(),
-              settingsStore: store)));
+              settingsStore: store,
+              sampleSeed: kSampleSeed)));
       await tester.pump();
       final menu = find.byKey(const Key('Menu'));
       expect(tester.widget<PopupMenuButton<Object?>>(menu).enabled, isFalse);
@@ -938,6 +984,8 @@ void main() {
   });
   group('input checks (U4)', () {
     const kNoN = 'There is no n, so every contact gets the same number.';
+    const kSomeReal = 'Some of these numbers may belong to real people.';
+    const kOneReal = 'This number may belong to a real person.';
     const kNotAnAddress =
         "This doesn't look like an email address (FIRST.LAST@example.com).";
 
@@ -971,7 +1019,7 @@ void main() {
       expect(find.text(kNoN), findsOneWidget);
       await type(tester, 'PhoneNumberTemplate', '+447700900NNN');
       expect(warningUnder(tester, 'PhoneNumberTemplate'),
-          'A phone number can\'t contain “N”.\n$kNoN');
+          'A phone number can\'t contain “N”.\n$kNoN\n$kOneReal');
       await type(tester, 'PhoneNumberTemplate', '+447700900nnn');
       expect(warningUnder(tester, 'PhoneNumberTemplate'), isNull);
 
@@ -994,6 +1042,45 @@ void main() {
       await type(tester, 'EmailAddressTemplate', 'nope');
       expect(tester.widget<FilledButton>(find.byKey(const Key('Create'))).enabled,
           isTrue);
+      await tester.pumpAndSettle(kSaveDelay);
+    });
+
+    testWidgets('outside the UK drama range, a note says the numbers may be '
+        'real people\'s', (WidgetTester tester) async {
+      await pumpMyApp(tester);
+      await tester.pumpAndSettle();
+
+      for (final (template, note) in [
+        ('+1nnnnnnnnnn', kSomeReal),
+        ('+44 7700 900nnn', null),
+        ('07700 900nnn', kSomeReal),
+        ('+4477009001nn', null),
+        ('+15555550123', '$kNoN\n$kOneReal'),
+        ('', null),
+        (kDefaultPhoneTemplate, null),
+      ]) {
+        await type(tester, 'PhoneNumberTemplate', template);
+        expect(warningUnder(tester, 'PhoneNumberTemplate'), note,
+            reason: template);
+      }
+      // Only a note: Create can still be used.
+      await type(tester, 'PhoneNumberTemplate', '+1nnnnnnnnnn');
+      expect(tester.widget<FilledButton>(find.byKey(const Key('Create'))).enabled,
+          isTrue);
+      await tester.pumpAndSettle(kSaveDelay);
+    });
+
+    testWidgets('the note is read out when it appears, with the field',
+        (WidgetTester tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpMyApp(tester);
+      await tester.pumpAndSettle();
+      await type(tester, 'PhoneNumberTemplate', '+447700900nnnn');
+
+      final note = tester.getSemantics(find.text(kSomeReal));
+      expect(note.flagsCollection.isLiveRegion, isTrue);
+      expect(note.parent!.label, 'Phone number template');
+      semantics.dispose();
       await tester.pumpAndSettle(kSaveDelay);
     });
 
@@ -1107,7 +1194,7 @@ void main() {
       await pumpMyApp(tester);
       await tester.pumpAndSettle();
 
-      // The longest warnings: two sentences under the phone template, and
+      // The longest warnings: three sentences under the phone template, and
       // the one about names under the email template.
       await type(tester, 'PhoneNumberTemplate', '+447700900NNN');
       await type(tester, 'FirstNames', 'Mary Ann, Ann Marie, Zoe');

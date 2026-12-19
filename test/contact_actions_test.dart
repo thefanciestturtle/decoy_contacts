@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:decoy_contacts/app_log.dart';
 import 'package:decoy_contacts/contact_actions.dart';
@@ -691,10 +692,9 @@ void main() {
       // (Delete's preview saves nothing then: see 'a pending Create is kept
       // while the address book reads as empty'.)
       final broken = _ReadsEmpty();
-      final e = entryFor(const FakeName('Zoe', 'Zen'), kDefaultPhoneTemplate,
-          kDefaultEmailTemplate);
+      const e = LedgerEntry('Zoe Zen', '+447700900123', 'Zoe.Zen@example.com');
       final zoe = broken.add('Zoe Zen', phones: [e.phone], emails: [e.email]);
-      final pending = PendingCreate(maxRawId: 5, entries: [e]);
+      const pending = PendingCreate(maxRawId: 5, entries: [e]);
       await const LedgerStore()
           .save(Ledger({broken.rawIdsOf(zoe).single: e}), pending: pending);
       broken.empty = true;
@@ -1183,11 +1183,18 @@ void main() {
 
     test('Create finds the fakes by their details when the ledger is lost',
         () async {
-      await createFakeContacts(book, const LedgerStore(), settings);
+      // With no n in the template, so their details can be worked out again
+      // (as the numbers of version 2.0.2 could).
+      final sameNumber = Settings(
+          lastNamesText: settings.lastNamesText,
+          firstNamesText: settings.firstNamesText,
+          phoneTemplateText: '+447700900123',
+          emailTemplateText: settings.emailTemplateText);
+      await createFakeContacts(book, const LedgerStore(), sameNumber);
       SharedPreferences.setMockInitialValues({});
 
       final again =
-          await createFakeContacts(book, const LedgerStore(), settings);
+          await createFakeContacts(book, const LedgerStore(), sameNumber);
       expect((again!.created, again.alreadyExisted), (0, 4));
       expect(book.all, hasLength(5));
     });
@@ -1253,13 +1260,14 @@ void main() {
   });
 
   group('fakes that Android merged with each other (C15)', () {
-    // Zen and Zena give the same phone number, so the fakes "Zena Zen" and
-    // "Zen Zena" (the same letters) get the same number, and Android merges
-    // them: see [mergeReversed].
+    // With no n in the phone template, every fake gets the same number, so
+    // Android merges "Zena Zen" and "Zen Zena" (the same words, which it
+    // takes for the same name): see [mergeReversed].
+    const sameNumber = '+447700900123';
     Settings names(String last, String first) => Settings(
           lastNamesText: last,
           firstNamesText: first,
-          phoneTemplateText: kDefaultPhoneTemplate,
+          phoneTemplateText: sameNumber,
           emailTemplateText: kDefaultEmailTemplate,
         );
     final settings = names('Zen, Zena', 'Zen, Zena');
@@ -1304,10 +1312,10 @@ void main() {
       final [zenaZen, zenZena] = mergedPair();
       final ledger = await stored();
       expect(ledger.length, 4);
-      expect(ledger.entries[zenaZen], entryFor(const FakeName('Zena', 'Zen'),
-          kDefaultPhoneTemplate, kDefaultEmailTemplate));
-      expect(ledger.entries[zenZena], entryFor(const FakeName('Zen', 'Zena'),
-          kDefaultPhoneTemplate, kDefaultEmailTemplate));
+      expect(ledger.entries[zenaZen],
+          const LedgerEntry('Zena Zen', sameNumber, 'Zena.Zen@example.com'));
+      expect(ledger.entries[zenZena],
+          const LedgerEntry('Zen Zena', sameNumber, 'Zen.Zena@example.com'));
 
       expect((await countFakeContacts(book, const LedgerStore())).toDelete, 4);
       final preview = await previewDelete(book, const LedgerStore());
@@ -1383,8 +1391,9 @@ void main() {
       expect(left.pending!.entries.map((e) => e.name), ['A B C', 'A B C']);
     });
 
-    test('a second Create finds all four, also with the ledger lost: the one '
-        "shown under the other's name too", () async {
+    test('a second Create finds all four, also with the ledger lost (the '
+        "number is the template's): the one shown under the other's name "
+        'too', () async {
       await createFakeContacts(book, const LedgerStore(), settings);
       final again =
           await createFakeContacts(book, const LedgerStore(), settings);
@@ -1527,6 +1536,204 @@ void main() {
       final deleted = await deleteFakeContacts(book, const LedgerStore());
       expect((deleted!.deleted, deleted.skippedChanged), (4, 0));
       expect(book.displayNames, ['Alice Example']);
+    });
+  });
+
+  group('random phone numbers (U11)', () {
+    /// [last] x [first] names, with [phone] as the template.
+    Settings make(String last, String first, {String phone = '+1 555 01n'}) =>
+        Settings(
+          lastNamesText: last,
+          firstNamesText: first,
+          phoneTemplateText: phone,
+          emailTemplateText: kDefaultEmailTemplate,
+        );
+
+    /// Every number '+1 555 01n' gives.
+    final allTen = {for (var d = 0; d < 10; d++) '+1 555 01$d'};
+
+    /// The phone number of each fake in the address book, by name.
+    Map<String, String> phones() => {
+          for (final c in book.all) c.displayName: c.phones.single,
+        };
+
+    test('each fake gets its own number from the template, across chunks; '
+        'the ledger records it', () async {
+      final result = await createFakeContacts(
+          book, const LedgerStore(), make('Zen, Zima', 'Zoe, Zach, Zed, Zia, Zeb'),
+          chunkSize: 3, random: Random(1));
+
+      expect(result!.created, 10);
+      expect(book.createAllCalls, hasLength(4));
+      // The picker's numbers, in the order of the names.
+      final picker = PhoneNumberPicker('+1 555 01n', Random(1));
+      expect([for (final call in book.createAllCalls) for (final c in call) c.phone],
+          [for (var i = 0; i < 10; i++) picker.next()]);
+      expect(phones().values.toSet(), allTen);
+      final ledger = await stored();
+      for (final c in book.all) {
+        expect(ledger.entries[c.rawContactIds.single]!.phone, c.phones.single);
+      }
+    });
+
+    test("a later Create doesn't repeat the numbers of the fakes in the "
+        'ledger while there are others left', () async {
+      await createFakeContacts(book, const LedgerStore(), make('Zen, Zima', 'Zoe, Zach, Zed'),
+          random: Random(2));
+      final first = phones().values.toSet();
+      expect(first, hasLength(6));
+
+      // Three more names, with the template written with other separators:
+      // four numbers are left.
+      final result = await createFakeContacts(book, const LedgerStore(),
+          make('Zen, Zima, Zeta', 'Zoe, Zach, Zed', phone: '+1-555-01-n'),
+          random: Random(3));
+      expect((result!.created, result.alreadyExisted), (3, 6));
+      String digits(String phone) => phone.replaceAll(RegExp(r'[ -]'), '');
+      final added = {
+        for (final e in phones().entries)
+          if (e.key.endsWith(' Zeta')) digits(e.value),
+      };
+      expect(added, hasLength(3));
+      expect(added.intersection(first.map(digits).toSet()), isEmpty);
+    });
+
+    test('only the fakes that are still there count', () async {
+      await createFakeContacts(book, const LedgerStore(), make('Zen, Zima, Zeta', 'Zoe, Zach, Zed'),
+          random: Random(4));
+      expect(phones().values.toSet(), hasLength(9));
+      // The user deletes all but one.
+      final kept = phones()['Zoe Zen']!;
+      for (final c in book.all.toList()) {
+        if (c.displayName != 'Zoe Zen') book.removeContact(c.id);
+      }
+
+      final result = await createFakeContacts(book, const LedgerStore(),
+          make('Zen, Zima, Zeta', 'Zoe, Zach, Zed'),
+          random: Random(5));
+      expect(result!.created, 8);
+      final again = phones();
+      again.remove('Zoe Zen');
+      expect(again.values.toSet(), hasLength(8));
+      expect(again.values, isNot(contains(kept)));
+    });
+
+    test('once the template has no numbers left, they repeat, each about as '
+        'often', () async {
+      final result = await createFakeContacts(book, const LedgerStore(),
+          make('Zen, Zima, Zeta, Zola, Zuma', 'Zoe, Zach, Zed, Zia, Zeb'),
+          chunkSize: 7, random: Random(6));
+      expect(result!.created, 25);
+      final counts = <String, int>{};
+      for (final p in phones().values) {
+        counts[p] = (counts[p] ?? 0) + 1;
+      }
+      expect(counts.keys.toSet(), allTen);
+      expect(counts.values.toSet(), {2, 3});
+      // The first ten names got all ten numbers.
+      final firstTen = [
+        for (final c in book.createAllCalls.expand((call) => call).take(10)) c.phone
+      ];
+      expect(firstTen.toSet(), allTen);
+    });
+
+    test("the numbers of an unfinished Create that couldn't be found yet "
+        'count too', () async {
+      final broken = _ReadsEmpty();
+      final pending = PendingCreate(maxRawId: null, entries: [
+        for (final d in allTen.skip(1))
+          LedgerEntry('Zoe Z$d', d, ''),
+      ]);
+      await const LedgerStore().save(Ledger(), pending: pending);
+      broken.empty = true;
+      // Else this test would prove nothing.
+      expect(PhoneNumberPicker('+1 555 01n', Random(3)).next(),
+          isNot(allTen.first));
+
+      await createFakeContacts(broken, const LedgerStore(), make('Zen', 'Zoe'),
+          random: Random(3));
+      expect(broken.createAllCalls.single.single.phone, allTen.first);
+    });
+
+    test('the numbers already on the phone count too, whatever their '
+        'separators: of fakes of 2.0.2 whose ledger is lost, and of real '
+        'contacts', () async {
+      for (var d = 1; d < 10; d++) {
+        book.add('Zoe Z$d', phones: [d.isOdd ? '+1-555-01$d' : '+155501$d']);
+      }
+      // Also those of every raw contact of a merged contact. (Random(3)
+      // tries 1, then 6, before 0.)
+      book.merge(into: book.idOf('Zoe Z1'), from: book.idOf('Zoe Z6'));
+      // Else this test would prove nothing.
+      expect(PhoneNumberPicker('+1 555 01n', Random(3)).next(),
+          isNot(allTen.first));
+
+      await createFakeContacts(book, const LedgerStore(), make('Zen', 'Zoe'),
+          random: Random(3));
+      expect(book.createAllCalls.single.single.phone, allTen.first);
+    });
+
+    test('the numbers of fakes in the ledger that the read missed count too',
+        () async {
+      await createFakeContacts(
+          book, const LedgerStore(), make('Zen, Zima, Zeta', 'Zoe, Zach, Zed'),
+          random: Random(5));
+      final made = phones().values.toSet();
+      final left = allTen.difference(made).single;
+      book.missedByReads.addAll([for (final c in book.all) ...c.rawContactIds]);
+      // So the read isn't empty (see C14).
+      book.add('Alice Example', phones: ['+44 20 7946 0000']);
+      // Else this test would prove nothing.
+      expect(PhoneNumberPicker('+1 555 01n', Random(6)).next(), isNot(left));
+
+      final result = await createFakeContacts(book, const LedgerStore(),
+          make('Zen, Zima, Zeta', 'Zoe, Zach, Zed, Zia'),
+          random: Random(6));
+      expect((result!.created, result.alreadyExisted), (3, 9));
+      expect(book.createAllCalls.last.first.phone, left);
+    });
+
+    test("a fake of version 2.0.2 whose ledger is lost isn't made again",
+        () async {
+      // As 2.0.2 made "Zoe Zen" with the default templates: the number from
+      // the last name.
+      book.add('Zoe Zen',
+          phones: ['+447700900010'], emails: ['Zoe.Zen@example.com']);
+
+      final result = await createFakeContacts(book, const LedgerStore(),
+          make('Zen, Zima', 'Zoe, Zach', phone: kDefaultPhoneTemplate),
+          random: Random(8));
+      expect((result!.created, result.alreadyExisted), (3, 1));
+      expect(book.displayNames.where((n) => n == 'Zoe Zen'), hasLength(1));
+      // Not recorded, so Delete never touches it.
+      expect((await stored()).entries.values.map((e) => e.name),
+          isNot(contains('Zoe Zen')));
+    });
+
+    test('a fake with a random number whose ledger is lost is made again: '
+        "its number can't be worked out", () async {
+      final settings = make('Zen, Zima', 'Zoe, Zach', phone: kDefaultPhoneTemplate);
+      await createFakeContacts(book, const LedgerStore(), settings,
+          random: Random(9));
+      SharedPreferences.setMockInitialValues({});
+
+      final result = await createFakeContacts(book, const LedgerStore(), settings,
+          random: Random(10));
+      expect((result!.created, result.alreadyExisted), (4, 0));
+      expect(book.all, hasLength(8));
+    });
+
+    test('with no n, the fakes are found again after the ledger is lost',
+        () async {
+      final settings = make('Zen, Zima', 'Zoe, Zach', phone: '+447700900123');
+      await createFakeContacts(book, const LedgerStore(), settings,
+          random: Random(11));
+      SharedPreferences.setMockInitialValues({});
+
+      final result = await createFakeContacts(book, const LedgerStore(), settings,
+          random: Random(12));
+      expect((result!.created, result.alreadyExisted), (0, 4));
+      expect(phones().values.toSet(), {'+447700900123'});
     });
   });
 }

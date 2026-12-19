@@ -37,14 +37,18 @@ const Map<String, String> kSettings = {
   SettingsStore.kEmailTemplateKey: 'FIRST.LAST@example.com',
 };
 
-/// The fakes [kSettings] gives, with their phone number and email address.
-/// Written out by hand rather than generated with the app's code.
-const Map<String, (String, String)> kFakes = {
-  'Zoe Zen': ('+447700900010', 'Zoe.Zen@example.com'),
-  'Zach Zen': ('+447700900010', 'Zach.Zen@example.com'),
-  'Zoe Zima': ('+447700900059', 'Zoe.Zima@example.com'),
-  'Zach Zima': ('+447700900059', 'Zach.Zima@example.com'),
+/// The fakes [kSettings] gives, with their email address. Written out by
+/// hand rather than generated with the app's code. Each gets its own random
+/// number in the UK drama range (see [kDramaRange]).
+const Map<String, String> kFakes = {
+  'Zoe Zen': 'Zoe.Zen@example.com',
+  'Zach Zen': 'Zach.Zen@example.com',
+  'Zoe Zima': 'Zoe.Zima@example.com',
+  'Zach Zima': 'Zach.Zima@example.com',
 };
+
+/// A number the template of [kSettings] gives: +44 7700 900000 to 900999.
+final Matcher kDramaRange = matches(RegExp(r'^\+447700900\d{3}$'));
 
 typedef RealContact = ({String first, String last, String? phone, String? email});
 
@@ -202,10 +206,12 @@ void main() {
     final real = await seed(kRealContacts);
     await launchApp(tester);
     await expectStatus(tester, 'No fake contacts on this phone.');
-    // The preview under the fields shows the first of kFakes.
-    expect(tester.widget<Text>(find.byKey(const Key('Preview'))).data,
-        '2 last names × 2 first names = 4 fake contacts.\n'
-        'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
+    // The preview under the fields shows the first of kFakes, with a random
+    // number.
+    expect(
+        tester.widget<Text>(find.byKey(const Key('Preview'))).data,
+        matches(RegExp(r'^2 last names × 2 first names = 4 fake contacts\.\n'
+            r'For example: Zoe Zen · \+447700900\d{3} · Zoe\.Zen@example\.com$')));
 
     await tapAndCancel(tester, kCreate, 'Create 4 fake contacts?');
     expect(describeAll(await readAddressBook()), describeAll(real));
@@ -221,11 +227,13 @@ void main() {
     final fakes = book.values.where((c) => !real.containsKey(c.id)).toList();
     expect(fakes.map((c) => c.displayName), unorderedEquals(kFakes.keys));
     for (final fake in fakes) {
-      final (phone, email) = kFakes[fake.displayName]!;
-      expect(phonesOf(fake), [phone], reason: fake.displayName);
-      expect(emailsOf(fake), [email], reason: fake.displayName);
+      expect(phonesOf(fake), [kDramaRange], reason: fake.displayName);
+      expect(emailsOf(fake), [kFakes[fake.displayName]],
+          reason: fake.displayName);
       expect(rawIdsOf(fake), hasLength(1), reason: fake.displayName);
     }
+    // U11: each its own number, also those with the same last name.
+    expect({for (final fake in fakes) ...phonesOf(fake)}, hasLength(4));
     expectUnchanged(book, real);
 
     // The ledger records each fake's raw contact with its details.
@@ -233,8 +241,8 @@ void main() {
       for (final fake in fakes)
         rawIdsOf(fake).single: {
           'name': fake.displayName,
-          'phone': kFakes[fake.displayName]!.$1,
-          'email': kFakes[fake.displayName]!.$2,
+          'phone': phonesOf(fake).single,
+          'email': kFakes[fake.displayName],
         },
     });
     final ledgerAfterFirst = await storedLedger();
@@ -682,18 +690,18 @@ void main() {
   testWidgets('C15: Create records, and Delete removes, fakes that Android '
       'merged with each other', (tester) async {
     await startWithEmptyAddressBook(tester);
-    // "Zen" and "Zena" give the same phone number, +447700900010 (the
-    // template has three n's, and the n of "Zen" gives 0, as a name that has
-    // run out does). So the fakes "Zena Zen" and "Zen Zena" get the same
-    // number, and Android merges them (see the test before).
+    // With no n in the template, every fake gets the same number. So the
+    // fakes "Zena Zen" and "Zen Zena" share a number, and Android merges
+    // them (see the test before).
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(SettingsStore.kLastNamesKey, 'Zen, Zena');
     await prefs.setString(SettingsStore.kFirstNamesKey, 'Zen, Zena');
+    await prefs.setString(SettingsStore.kPhoneTemplateKey, '+447700900123');
     const fakes = {
-      'Zen Zen': ('+447700900010', 'Zen.Zen@example.com'),
-      'Zena Zen': ('+447700900010', 'Zena.Zen@example.com'),
-      'Zen Zena': ('+447700900010', 'Zen.Zena@example.com'),
-      'Zena Zena': ('+447700900010', 'Zena.Zena@example.com'),
+      'Zen Zen': ('+447700900123', 'Zen.Zen@example.com'),
+      'Zena Zen': ('+447700900123', 'Zena.Zen@example.com'),
+      'Zen Zena': ('+447700900123', 'Zen.Zena@example.com'),
+      'Zena Zena': ('+447700900123', 'Zena.Zena@example.com'),
     };
     final real = await seed(kRealContacts);
     await launchApp(tester);
@@ -1127,10 +1135,62 @@ void main() {
     expect(find.text('Create Fake Contacts'), findsOneWidget);
   });
 
+  testWidgets("U11: a fake of version 2.0.2 whose ledger is lost isn't made "
+      'again; outside the UK drama range, the phone field notes that the '
+      'numbers may be real', (tester) async {
+    await startWithEmptyAddressBook(tester);
+    // "Zoe Zen" as version 2.0.2 made it, with the number worked out from
+    // the last name, and its ledger lost.
+    final old = await seed([
+      (first: 'Zoe', last: 'Zen', phone: '+447700900010',
+          email: 'Zoe.Zen@example.com'),
+    ]);
+    final real = {...await seed(kRealContacts), ...old};
+    await launchApp(tester);
+    await expectStatus(tester, 'No fake contacts on this phone.');
+
+    expect(
+        await tapAndWaitForResult(tester, kCreate,
+            confirm: 'Create 3 fake contacts?'),
+        'Created 3 fake contacts. 1 already existed.');
+    await expectStatus(tester, '3 fake contacts on this phone.');
+    final book = await readAddressBook();
+    expectUnchanged(book, real);
+    final created = [
+      for (final c in book.values)
+        if (!real.containsKey(c.id)) c,
+    ];
+    expect(created.map((c) => c.displayName),
+        unorderedEquals(['Zach Zen', 'Zoe Zima', 'Zach Zima']));
+    final numbers = [for (final c in created) ...phonesOf(c)];
+    expect(numbers, everyElement(kDramaRange));
+    expect(numbers.toSet(), hasLength(3));
+    // Only those it made are recorded, so Delete leaves the old one alone.
+    expect((await storedLedger()).keys,
+        unorderedEquals([for (final c in created) ...rawIdsOf(c)]));
+
+    const someReal = 'Some of these numbers may belong to real people.';
+    final phoneField = find.byKey(const Key('PhoneNumberTemplate'));
+    expect(find.text(someReal), findsNothing);
+    await tester.enterText(phoneField, '+1 555 01nn');
+    await tester.pumpAndSettle();
+    expect(find.text(someReal), findsOneWidget);
+    await tester.enterText(phoneField, '+44 7700 900nnn');
+    await tester.pumpAndSettle();
+    expect(find.text(someReal), findsNothing);
+
+    expect(
+        await tapAndWaitForResult(tester, kDelete,
+            confirm: 'Delete 3 fake contacts?'),
+        'Deleted 3 fake contacts.');
+    expect(describeAll(await readAddressBook()), describeAll(real));
+  });
+
   testWidgets('S1: a ledger whose raw IDs point at real contacts deletes '
       'nothing', (tester) async {
     await startWithEmptyAddressBook(tester);
-    final (fakePhone, fakeEmail) = kFakes['Zoe Zen']!;
+    // The details a fake "Zoe Zen" could have.
+    const fakePhone = '+447700900010', fakeEmail = 'Zoe.Zen@example.com';
     final real = await seed([
       ...kRealContacts,
       // Two of a fake's name: one with another number, one with exactly

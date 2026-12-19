@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_info.dart';
@@ -20,6 +22,8 @@ class MyApp extends StatelessWidget {
     this.ledgerStore = const LedgerStore(),
     this.createChunkSize = kCreateChunkSize,
     this.deleteChunkSize = kDeleteChunkSize,
+    this.random,
+    this.sampleSeed,
   });
 
   /// The address book; tests pass an in-memory one.
@@ -32,6 +36,11 @@ class MyApp extends StatelessWidget {
   /// ones.
   final int createChunkSize;
   final int deleteChunkSize;
+
+  /// Picks the digits of the fakes' phone numbers, and the seed of the
+  /// preview's example (see MyHomePage); tests pass fixed ones.
+  final math.Random? random;
+  final int? sampleSeed;
 
   // This widget is the root of your application.
   @override
@@ -50,7 +59,9 @@ class MyApp extends StatelessWidget {
           contacts: contacts,
           ledgerStore: ledgerStore,
           createChunkSize: createChunkSize,
-          deleteChunkSize: deleteChunkSize),
+          deleteChunkSize: deleteChunkSize,
+          random: random,
+          sampleSeed: sampleSeed),
     );
   }
 }

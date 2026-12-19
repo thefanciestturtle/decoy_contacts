@@ -381,8 +381,9 @@ void main() {
         [
           'Create and Delete',
           'Create adds a fake contact for each first name with each last '
-              'name. In the phone number template, each n becomes a digit. In '
-              'the email address template, FIRST and LAST become the names.',
+              'name. In the phone number template, each n becomes a random '
+              'digit. In the email address template, FIRST and LAST become '
+              'the names.',
           'Delete only removes fake contacts this app created, and only if '
               'their name, phone number and email address are still as it '
               'made them. It never deletes your real contacts, even ones '
@@ -432,8 +433,11 @@ void main() {
     );
     expect(kDefaultPhoneTemplate, '+447700900nnn');
     expect(kDefaultEmailTemplate, 'FIRST.LAST@example.com');
+    // The example's last three digits are random; the screenshots show 010.
     expect(
-      settingsPreviewText(previewSettings(Settings.defaults)).text,
+      settingsPreviewText(previewSettings(Settings.defaults, sampleSeed: 0))
+          .text
+          .replaceFirst(RegExp(r'(?<=\+447700900)\d{3}'), '010'),
       [
         '27 last names × 28 first names = 756 fake contacts.',
         'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com',

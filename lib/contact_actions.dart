@@ -125,7 +125,7 @@ Map<String, Set<String>> fingerprintsByRawOf(List<StoredContact> contacts) => {
         for (final r in c.rawContacts) r.id: fingerprintsOfRawContact(r),
     };
 
-/// One fake contact as Create would make it: its name, phone number and
+/// One fake contact as Create could make it: its name, phone number and
 /// email address ('' if it gets none).
 typedef FakeSample = ({String name, String phone, String email});
 
@@ -138,11 +138,16 @@ class SettingsPreview {
   /// The first fake the settings make, or null if they make none.
   final FakeSample? sample;
 
+  /// Whether the phone number of [sample] has random digits. Then it is only
+  /// an example: Create picks another.
+  final bool phoneIsRandom;
+
   /// [sample] is null exactly when there are no combinations.
   const SettingsPreview({
     required this.lastNameCount,
     required this.firstNameCount,
     required this.sample,
+    required this.phoneIsRandom,
   }) : assert((sample == null) == (lastNameCount * firstNameCount == 0));
 
   /// How many fakes the settings make: every last name with every first
@@ -150,10 +155,14 @@ class SettingsPreview {
   int get combinations => lastNameCount * firstNameCount;
 }
 
-/// Works out what [settings] make, the same way Create does. Reads neither
-/// the address book nor the ledger, so it is cheap enough for every
-/// keystroke.
-SettingsPreview previewSettings(Settings settings) {
+/// Works out what [settings] make, the same way Create does but for the
+/// random digits of the phone number. Reads neither the address book nor the
+/// ledger, so it is cheap enough for every keystroke.
+///
+/// The example's phone number has random digits from [sampleSeed]: the same
+/// seed gives the same digits, in order, so the example doesn't change as
+/// the user types, and an n added to the template gets one more digit.
+SettingsPreview previewSettings(Settings settings, {required int sampleSeed}) {
   final lastNames = settings.lastNames;
   final firstNames = settings.firstNames;
   final first = firstCombination(firstNames, lastNames);
@@ -162,8 +171,11 @@ SettingsPreview previewSettings(Settings settings) {
     firstNameCount: firstNames.length,
     sample: first == null
         ? null
-        : _sampleOf(
-            entryFor(first, settings.phoneTemplate, settings.emailTemplate)),
+        : _sampleOf(entryFor(first,
+            phone: generatePhoneNumber(
+                settings.phoneTemplate, math.Random(sampleSeed)),
+            emailTemplate: settings.emailTemplate)),
+    phoneIsRandom: settings.phoneTemplate.contains('n'),
   );
 }
 
@@ -284,13 +296,17 @@ class _CreatePlan {
   /// [_withPendingResolved]).
   final PendingCreate? pendingLeft;
 
+  /// Every phone number of [before]'s raw contacts, fakes or not.
+  final List<String> phonesBefore;
+
   final int wanted;
 
-  /// Each name to create, with its ledger entry.
-  final List<(FakeName, LedgerEntry)> toCreate;
+  /// The names to create. (Their phone numbers are only picked as they are
+  /// created.)
+  final List<FakeName> toCreate;
 
   _CreatePlan(this.before, this.unseen, this.stored, this.ledger,
-      this.pendingLeft, this.wanted, this.toCreate);
+      this.pendingLeft, this.phonesBefore, this.wanted, this.toCreate);
 
   int get alreadyExisted => wanted - toCreate.length;
 }
@@ -307,14 +323,18 @@ Future<_CreatePlan> _planCreate(
       await ledgerStore.loadWithPending(), everyone, fingerprintsByRaw);
   final (:ledger, :unseen) = await _prunedToRead(contacts, stored, everyone);
   final wanted = allCombinations(settings.firstNames, settings.lastNames);
-  LedgerEntry entryOf(FakeName n) =>
-      entryFor(n, settings.phoneTemplate, settings.emailTemplate);
+  // Fakes of versions 2.0.2 and earlier, whose ledger is lost, are
+  // recognised by the number they got from the name (see namesToCreate).
   final toCreate = namesToCreate(wanted, ledger, before,
       alsoPresent: unseen,
       existingFingerprints: existingFingerprints,
-      fingerprintOf: (n) => entryOf(n).fingerprint);
-  return _CreatePlan(before, unseen, stored, ledger, left, wanted.length,
-      [for (final n in toCreate) (n, entryOf(n))]);
+      fingerprintOf: (n) =>
+          legacyEntryFor(n, settings.phoneTemplate, settings.emailTemplate)
+              .fingerprint);
+  return _CreatePlan(before, unseen, stored, ledger, left, [
+    for (final c in everyone)
+      for (final r in c.rawContacts) ...r.phones,
+  ], wanted.length, toCreate);
 }
 
 /// Works out what [createFakeContacts] would do with the same arguments.
@@ -330,6 +350,11 @@ Future<CreatePreview> previewCreate(
 
 /// Creates every first/last name combination from [settings] that doesn't
 /// already exist, and records the new raw contacts in the ledger.
+///
+/// Each fake gets a phone number with random digits from [random], none the
+/// same as another of this Create, of a fake in the ledger or of any contact
+/// on the phone while the template has numbers left (see
+/// [PhoneNumberPicker]).
 ///
 /// Works everything out afresh from the address book rather than trusting a
 /// [previewCreate] made earlier. If that would now create more than
@@ -362,7 +387,8 @@ Future<CreateResult?> createFakeContacts(
     {int? atMost,
     int chunkSize = kCreateChunkSize,
     ProgressCallback? onProgress,
-    bool Function()? stopRequested}) async {
+    bool Function()? stopRequested,
+    math.Random? random}) async {
   final plan = await _planCreate(contacts, ledgerStore, settings);
   final toCreate = plan.toCreate;
   if (atMost != null && toCreate.length > atMost) {
@@ -382,6 +408,21 @@ Future<CreateResult?> createFakeContacts(
   }
   final total = toCreate.length;
   final bChunked = total > chunkSize;
+  final phones = PhoneNumberPicker(
+      settings.phoneTemplate,
+      // Not Random.secure(): nothing depends on the numbers being hard to
+      // guess, only on each phone getting its own.
+      random ?? math.Random(),
+      taken: [
+        // Not only the ledger's: also those of fakes whose ledger is lost,
+        // and, as far as PhoneNumberPicker can tell, of real contacts.
+        ...plan.phonesBefore,
+        // Those of fakes the read missed (see _prunedToRead).
+        for (final e in plan.ledger.entries.values) e.phone,
+        // Those of an unfinished Create that couldn't be found yet.
+        for (final e in plan.pendingLeft?.entries ?? const <LedgerEntry>[])
+          e.phone,
+      ]);
   // What this Create recorded so far, and every raw contact known to exist:
   // those from before, and those it created.
   final created = <String, LedgerEntry>{};
@@ -397,7 +438,15 @@ Future<CreateResult?> createFakeContacts(
       bStopped = true;
       break;
     }
-    final chunk = toCreate.sublist(start, math.min(start + chunkSize, total));
+    final chunk = [
+      for (final name
+          in toCreate.sublist(start, math.min(start + chunkSize, total)))
+        (
+          name,
+          entryFor(name,
+              phone: phones.next(), emailTemplate: settings.emailTemplate)
+        ),
+    ];
     final entries = [for (final (_, entry) in chunk) entry];
     final pending = PendingCreate(maxRawId: maxRawId, entries: entries);
     try {

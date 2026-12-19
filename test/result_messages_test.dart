@@ -67,11 +67,12 @@ const FakeSample kZoeZen =
     (name: 'Zoe Zen', phone: '+447700900010', email: 'Zoe.Zen@example.com');
 
 SettingsPreview settingsMake(int lastNames, int firstNames,
-        {FakeSample? sample = kZoeZen}) =>
+        {FakeSample? sample = kZoeZen, bool phoneIsRandom = true}) =>
     SettingsPreview(
       lastNameCount: lastNames,
       firstNameCount: firstNames,
       sample: lastNames * firstNames == 0 ? null : sample,
+      phoneIsRandom: phoneIsRandom,
     );
 
 String _text(SettingsPreview preview) => settingsPreviewText(preview).text;
@@ -84,15 +85,24 @@ void main() {
           'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
     });
 
-    test('singular forms; with only one contact it is not an example', () {
+    test('singular forms', () {
       expect(_text(settingsMake(1, 1)),
-          '1 last name × 1 first name = 1 fake contact:\n'
-          'Zoe Zen · +447700900010 · Zoe.Zen@example.com');
+          '1 last name × 1 first name = 1 fake contact.\n'
+          'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
       expect(_text(settingsMake(1, 2)),
           '1 last name × 2 first names = 2 fake contacts.\n'
           'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
       expect(_text(settingsMake(3, 1)).split('\n').first,
           '3 last names × 1 first name = 3 fake contacts.');
+    });
+
+    test("only one contact, without random digits, isn't an example", () {
+      expect(_text(settingsMake(1, 1, phoneIsRandom: false)),
+          '1 last name × 1 first name = 1 fake contact:\n'
+          'Zoe Zen · +447700900010 · Zoe.Zen@example.com');
+      expect(_text(settingsMake(1, 2, phoneIsRandom: false)),
+          '1 last name × 2 first names = 2 fake contacts.\n'
+          'For example: Zoe Zen · +447700900010 · Zoe.Zen@example.com');
     });
 
     test('leaves out a phone number or email the contacts won\'t get', () {
@@ -111,10 +121,16 @@ void main() {
     test('an example without combinations is a mistake', () {
       expect(
           () => SettingsPreview(
-              lastNameCount: 0, firstNameCount: 2, sample: kZoeZen),
+              lastNameCount: 0,
+              firstNameCount: 2,
+              sample: kZoeZen,
+              phoneIsRandom: true),
           throwsAssertionError);
       expect(() => SettingsPreview(
-              lastNameCount: 3, firstNameCount: 2, sample: null),
+              lastNameCount: 3,
+              firstNameCount: 2,
+              sample: null,
+              phoneIsRandom: true),
           throwsAssertionError);
     });
 
@@ -171,6 +187,10 @@ void main() {
           '27 last names times 28 first names makes 756 fake contacts.\n'
           'For example: Zoe Zen, +447700900010, Zoe.Zen@example.com');
       expect(settingsPreviewText(settingsMake(1, 1)).spoken,
+          '1 last name times 1 first name makes 1 fake contact.\n'
+          'For example: Zoe Zen, +447700900010, Zoe.Zen@example.com');
+      expect(
+          settingsPreviewText(settingsMake(1, 1, phoneIsRandom: false)).spoken,
           '1 last name times 1 first name makes 1 fake contact:\n'
           'Zoe Zen, +447700900010, Zoe.Zen@example.com');
       expect(settingsPreviewText(settingsMake(0, 1)).spoken,
